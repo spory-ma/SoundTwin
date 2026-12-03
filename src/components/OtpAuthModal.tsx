@@ -73,7 +73,7 @@ export function OtpAuthModal({
     e.preventDefault();
     setError(null);
     if (code.trim().length < 6) {
-      setError("Enter the 6-digit code sent to your email.");
+      setError("Enter the 6- to 8-digit code sent to your email (or click the sign-in link in your email).");
       return;
     }
 
@@ -164,9 +164,9 @@ export function OtpAuthModal({
               className="w-full rounded-xl bg-lime-400 py-3 text-sm font-bold text-zinc-950 transition hover:bg-lime-300 disabled:opacity-50"
             >
               {loading
-                ? "Sending 6-digit code..."
+                ? "Sending sign-in email..."
                 : supabaseReady
-                  ? "Send 6-Digit Sign-In Code"
+                  ? "Send Sign-In Link / Code"
                   : "Continue in Interactive Demo Mode"}
             </button>
             <p className="text-center text-xs text-zinc-500">
@@ -175,12 +175,16 @@ export function OtpAuthModal({
           </form>
         ) : (
           <form onSubmit={handleVerifyCode} className="mt-5 space-y-4">
+            <div className="rounded-xl border border-lime-400/25 bg-lime-400/10 px-3.5 py-2.5 text-xs text-lime-200">
+              Check <strong>{email}</strong> — click the <strong>Sign In link</strong> in the email,
+              or enter the numeric code below if included.
+            </div>
             <div>
               <label
                 htmlFor="otp-code-input"
                 className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-zinc-400"
               >
-                6-Digit Code sent to {email}
+                Verification Code (6–8 digits)
               </label>
               <div className="relative">
                 <KeyRound className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-zinc-500" />
@@ -189,12 +193,12 @@ export function OtpAuthModal({
                   type="text"
                   inputMode="numeric"
                   autoComplete="one-time-code"
-                  maxLength={6}
+                  maxLength={8}
                   required
                   value={code}
                   onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-                  placeholder="123456"
-                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900 py-3 pl-10 pr-4 text-center font-mono text-lg tracking-[0.35em] text-white placeholder-zinc-600 focus:border-lime-400 focus:outline-none"
+                  placeholder="12345678"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900 py-3 pl-10 pr-4 text-center font-mono text-lg tracking-[0.28em] text-white placeholder-zinc-600 focus:border-lime-400 focus:outline-none"
                 />
               </div>
             </div>
