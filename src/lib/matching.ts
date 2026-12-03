@@ -98,41 +98,61 @@ export function submissionToProfileRecord(id: string, sub: UserSubmission): Prof
   };
 }
 
-function oneWayTwinMatch(
+function scoreOneWayIdentity(
   seeker: ProfileRecord,
   candidate: ProfileRecord
-): { ok: boolean; score: number; reasons: string[] } {
-  // Check if candidate's SELF matches seeker's TWIN card
-  if (!seeker.twin_country_norm || !candidate.self_country_norm) {
-    return { ok: false, score: 0, reasons: [] };
+): {
+  countryMatches: boolean;
+  zodiacMatches: boolean;
+  ageMatches: boolean;
+  points: number;
+  reasons: string[];
+} {
+  const countryMatches = Boolean(
+    seeker.twin_country_norm &&
+      candidate.self_country_norm &&
+      seeker.twin_country_norm === candidate.self_country_norm
+  );
+  if (!countryMatches) {
+    return { countryMatches: false, zodiacMatches: false, ageMatches: false, points: 0, reasons: [] };
   }
-  if (seeker.twin_country_norm !== candidate.self_country_norm) {
-    return { ok: false, score: 0, reasons: [] };
-  }
-  if (
+
+  let points = 15;
+  const reasons: string[] = [];
+
+  // Star sign (additive bonus — never a hard dealbreaker for cusps/typos)
+  const zodiacMatches = Boolean(
     seeker.twin_zodiac_norm &&
-    candidate.self_zodiac_norm &&
-    seeker.twin_zodiac_norm !== candidate.self_zodiac_norm
-  ) {
-    return { ok: false, score: 0, reasons: [] };
+      candidate.self_zodiac_norm &&
+      seeker.twin_zodiac_norm === candidate.self_zodiac_norm
+  );
+  if (zodiacMatches) {
+    points += 10;
+    reasons.push(`Star sign: ${candidate.self_zodiac}`);
   }
 
-  let score = 35;
-  const reasons: string[] = [`${candidate.self_country} + ${candidate.self_zodiac}`];
-
-  // Age tolerance: +/- 1 year for recent birthdays
+  // Age (additive bonus — never hard-rejects fake Spotify birth years!)
+  let ageMatches = false;
   if (seeker.twin_age !== null) {
     const diff = Math.abs(seeker.twin_age - candidate.self_age);
-    if (diff > 1) return { ok: false, score: 0, reasons: [] };
-    score += diff === 0 ? 20 : 12;
+    if (diff === 0) {
+      ageMatches = true;
+      points += 10;
+    } else if (diff <= 2) {
+      ageMatches = true;
+      points += 6;
+    }
   }
 
-  // Join year tolerance: exact (or +/- 1 if user misremembered their own join year)
+  // Join year (optional bonus — never hard-rejects)
   if (seeker.twin_join_year !== null && candidate.self_join_year !== null) {
     const yearDiff = Math.abs(seeker.twin_join_year - candidate.self_join_year);
-    if (yearDiff > 1) return { ok: false, score: 0, reasons: [] };
-    score += yearDiff === 0 ? 20 : 8;
-    if (yearDiff === 0) reasons.push(`Joined ${candidate.self_join_year}`);
+    if (yearDiff === 0) {
+      points += 8;
+      reasons.push(`Joined ${candidate.self_join_year}`);
+    } else if (yearDiff === 1) {
+      points += 4;
+    }
   }
 
   // City bonus if both present
@@ -141,11 +161,11 @@ function oneWayTwinMatch(
     candidate.self_city &&
     artistOrTrackMatches(seeker.twin_city, candidate.self_city)
   ) {
-    score += 15;
+    points += 8;
     reasons.push(`City match: ${candidate.self_city}`);
   }
 
-  return { ok: true, score, reasons };
+  return { countryMatches: true, zodiacMatches, ageMatches, points, reasons };
 }
 
 export function evaluateMatch(
@@ -205,12 +225,13 @@ export function evaluateMatch(
     }
   }
 
-  if (
+  const exactSharedCountMatch = Boolean(
     me.shared_artist_count !== null &&
-    other.shared_artist_count !== null &&
-    me.shared_artist_count === other.shared_artist_count &&
-    matchedArtists.size > 0
-  ) {
+      other.shared_artist_count !== null &&
+      me.shared_artist_count === other.shared_artist_count &&
+      matchedArtists.size > 0
+  );
+  if (exactSharedCountMatch) {
     musicScore += 15;
     sharedReasons.push(`${me.shared_artist_count} shared top artists`);
   }
@@ -224,13 +245,30 @@ export function evaluateMatch(
     musicScore += 5;
   }
 
-  // Check blind two-way Exact Twin match
-  const aToB = oneWayTwinMatch(me, other);
-  const bToA = oneWayTwinMatch(other, me);
-  if (aToB.ok && bToA.ok && (matchedArtists.size > 0 || exactRepeatTrackMatch || musicScore >= 10)) {
-    const totalScore = Math.min(100, Math.round((aToB.score + bToA.score) / 2) + Math.min(35, musicScore));
+  // Soft-scored two-way Twin matching (Exact Twin 90-100%, Likely Twin 70-89%)
+  const aToB = scoreOneWayIdentity(me, other);
+  const bToA = scoreOneWayIdentity(other, me);
+  const countriesMirror = aToB.countryMatches && bToA.countryMatches;
+
+  const hasStrongMusicAnchor =
+    matchedArtists.size >= 2 ||
+    exactRepeatTrackMatch ||
+    (matchedArtists.size >= 1 && exactSharedCountMatch);
+
+  const hasIdentityPlusArtistAnchor =
+    matchedArtists.size >= 1 &&
+    (aToB.zodiacMatches || bToA.zodiacMatches || aToB.ageMatches || bToA.ageMatches);
+
+  if (countriesMirror && (hasStrongMusicAnchor || hasIdentityPlusArtistAnchor)) {
+    // Combine symmetric music score + two-way identity points (clamped 70..100)
+    const rawTwinScore = Math.round((aToB.points + bToA.points) * 0.7 + Math.min(55, musicScore));
+    const totalScore = Math.min(100, Math.max(70, rawTwinScore));
     const twinReasons = Array.from(
-      new Set(["Two-way Audio Twin fingerprint", ...aToB.reasons, ...sharedReasons])
+      new Set([
+        `Two-way country mirror (${other.self_country})`,
+        ...aToB.reasons,
+        ...sharedReasons,
+      ])
     );
     return {
       matchType: "exact_twin",
@@ -243,7 +281,7 @@ export function evaluateMatch(
   if (musicScore >= 10) {
     return {
       matchType: "audio_cousin",
-      score: Math.min(99, musicScore),
+      score: Math.min(69, musicScore),
       sharedReasons,
     };
   }
@@ -270,7 +308,9 @@ export function rankMatches(
       score: result.score,
       confidenceLabel:
         result.matchType === "exact_twin"
-          ? `${result.score}% Twin Match`
+          ? result.score >= 90
+            ? `${result.score}% Exact Twin`
+            : `${result.score}% Likely Twin`
           : `${result.score}% Taste Overlap`,
       displayName: other.display_name,
       city: other.self_city,
