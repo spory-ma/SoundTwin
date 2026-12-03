@@ -195,7 +195,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ parsed: demoParsed, demoMode: true });
     }
 
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
 
     const interaction = await ai.interactions.create({
       model: "gemini-3.5-flash-lite",

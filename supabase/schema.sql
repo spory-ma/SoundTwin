@@ -198,6 +198,11 @@ begin
 end;
 $$;
 
+grant usage on schema public to anon, authenticated, service_role;
+grant all on all tables in schema public to service_role;
+grant select on public.profiles to authenticated;
+grant select on public.matches to authenticated;
+grant select, insert on public.messages to authenticated;
 grant execute on function public.set_match_reveal_handle(uuid, boolean) to authenticated;
 grant execute on function public.confirm_match_twin(uuid) to authenticated;
 

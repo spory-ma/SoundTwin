@@ -1080,6 +1080,12 @@ export function TwinFreqApp() {
               </div>
             </div>
 
+            {error && (
+              <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-300">
+                {error}
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={matching}
