@@ -135,53 +135,136 @@ export function TwinFreqApp() {
   const [showShareModal, setShowShareModal] = useState(false);
   const [activeChat, setActiveChat] = useState<MatchCandidate | null>(null);
 
-  // Hydrate draft from sessionStorage (survives iOS switching to Mail for 6-digit OTP)
+  // Hydrate draft from localStorage (survives Magic Link opening a brand-new browser tab!)
   useEffect(() => {
+    let hydratedSubmission: UserSubmission | null = null;
+    let hydratedAge = "";
+    let pendingAutoSave = false;
+
     try {
-      const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as {
           submission?: Partial<UserSubmission>;
           alertEmail?: string;
           ageInput?: string;
+          pendingAutoSave?: boolean;
         };
         if (saved.submission) {
-          setSubmission((prev) => ({ ...prev, ...saved.submission }));
+          hydratedSubmission = { ...INITIAL_SUBMISSION, ...saved.submission };
+          setSubmission(hydratedSubmission);
         }
         if (typeof saved.alertEmail === "string") setAlertEmail(saved.alertEmail);
-        if (typeof saved.ageInput === "string") setAgeInput(saved.ageInput);
+        if (typeof saved.ageInput === "string") {
+          hydratedAge = saved.ageInput;
+          setAgeInput(saved.ageInput);
+        }
+        pendingAutoSave = Boolean(saved.pendingAutoSave);
       }
     } catch {
       // Ignore storage errors in restricted webviews
     }
+
+    if (!isSupabaseConfigured()) return;
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+
+    const completeAuthRedirect = async (
+      token: string,
+      uid: string,
+      email: string | null
+    ) => {
+      setAccessToken(token);
+      setCurrentUserId(uid);
+      setUserEmail(email);
+      if (email) setAlertEmail(email);
+      setUnlocked(true);
+      setShowOtpModal(false);
+
+      // If the user just clicked a Magic Link after filling out the form, auto-save & show matches!
+      if (pendingAutoSave && hydratedSubmission && hydratedSubmission.coreArtist) {
+        pendingAutoSave = false;
+        try {
+          const parsedAge = Number(hydratedAge) || hydratedSubmission.selfAge;
+          const payloadSub: UserSubmission = { ...hydratedSubmission, selfAge: parsedAge };
+          const res = await fetch("/api/match", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ submission: payloadSub, mode: "save" }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              exactTwins?: MatchCandidate[];
+              audioCousins?: MatchCandidate[];
+              exactTwinCount?: number;
+              audioCousinCount?: number;
+            };
+            setExactTwins(data.exactTwins ?? []);
+            setAudioCousins(data.audioCousins ?? []);
+            setExactTwinCount(data.exactTwinCount ?? (data.exactTwins?.length ?? 0));
+            setAudioCousinCount(data.audioCousinCount ?? (data.audioCousins?.length ?? 0));
+            setStage("results");
+            localStorage.setItem(
+              DRAFT_STORAGE_KEY,
+              JSON.stringify({
+                submission: payloadSub,
+                alertEmail: email ?? "",
+                ageInput: String(parsedAge),
+                pendingAutoSave: false,
+              })
+            );
+          }
+        } catch {
+          // User can still submit manually
+        }
+      }
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session) {
+        completeAuthRedirect(
+          data.session.access_token,
+          data.session.user.id,
+          data.session.user.email ?? null
+        );
+      }
+    });
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_IN" && session) {
+        completeAuthRedirect(
+          session.access_token,
+          session.user.id,
+          session.user.email ?? null
+        );
+      }
+    });
+
+    return () => {
+      authSub.subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(
+      const existingRaw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      const existing = existingRaw ? (JSON.parse(existingRaw) as { pendingAutoSave?: boolean }) : {};
+      localStorage.setItem(
         DRAFT_STORAGE_KEY,
-        JSON.stringify({ submission, alertEmail, ageInput })
+        JSON.stringify({
+          submission,
+          alertEmail,
+          ageInput,
+          pendingAutoSave: existing.pendingAutoSave ?? false,
+        })
       );
     } catch {
       // Ignore storage errors
     }
   }, [submission, alertEmail, ageInput]);
-
-  // Restore existing Supabase session on mount
-  useEffect(() => {
-    if (!isSupabaseConfigured()) return;
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        setAccessToken(data.session.access_token);
-        setCurrentUserId(data.session.user.id);
-        setUserEmail(data.session.user.email ?? null);
-        if (data.session.user.email) setAlertEmail(data.session.user.email);
-        setUnlocked(true);
-      }
-    });
-  }, []);
 
   const addSlides = (files: FileList | File[]) => {
     setError(null);
@@ -382,6 +465,19 @@ export function TwinFreqApp() {
     }
 
     setSubmission((prev) => ({ ...prev, selfAge: parsedAge }));
+    try {
+      localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          submission: { ...submission, selfAge: parsedAge },
+          alertEmail,
+          ageInput: String(parsedAge),
+          pendingAutoSave: !unlocked,
+        })
+      );
+    } catch {
+      // Ignore storage errors
+    }
     await runMatch(unlocked ? "save" : "preview", accessToken);
   };
 
